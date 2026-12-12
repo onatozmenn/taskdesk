@@ -144,7 +144,9 @@ final class VoiceOutbox: ObservableObject {
     func settle(taskId: String, events: [ChatEvent]) {
         let shown = Set(events.compactMap { $0.kind == "user" ? $0.voice?.id : nil })
         guard !shown.isEmpty else { return }
-        items.removeAll { $0.taskId == taskId && $0.voiceId.map(shown.contains) == true }
+        let gone = { (it: Item) in it.taskId == taskId && it.voiceId.map(shown.contains) == true }
+        // Only when one goes: every write to `items` builds the open chat again (the chat's poll calls this every 2.5 s).
+        if items.contains(where: gone) { items.removeAll(where: gone) }
     }
 
     private func run(_ id: String, store: Store, onFail: (@MainActor (String) -> Void)?) async {

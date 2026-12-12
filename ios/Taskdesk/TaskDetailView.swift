@@ -14,6 +14,8 @@ struct TaskDetailView: View {
     @State private var events: [ChatEvent]
     /// The chat from the Mac is in (until then the saved copy or the loading look shows).
     @State private var loaded = false
+    /// The ETag of the chat the view has (the 2.5-second poll mostly gets a 304 with it).
+    @State private var eventsEtag: String?
     /// The topic bar shows the whole title (else two lines).
     // `-demoTopicOpen 1` (debug builds): the topic bar opens whole, for the screenshots.
     @State private var topicOpen = Self.demoTopicOpen
@@ -68,7 +70,9 @@ struct TaskDetailView: View {
     @State private var viewHeight: CGFloat = 700
     @State private var insetHeight: CGFloat = 0
     @State private var dockHeight: CGFloat = 0
-    @State private var cardTop: CGFloat = 0
+    /// Any part of the card is in the visible chat (above the reply box). Kept as a yes/no, not the card's position:
+    /// a position changes on every frame while the chat scrolls, and each change built the whole chat again (lag).
+    @State private var cardInSight = true
     /// Bumped by the line above the reply box: the chat scrolls to the card's top.
     @State private var cardJump = 0
     /// While earlier messages load: the row that was at the top, so the chat stays on it.
@@ -362,7 +366,9 @@ struct TaskDetailView: View {
                     }
                     // Scrolled up to the oldest shown row: the next page loads by itself, and the chat stays where it was.
                     // (Where it really is on screen, not onAppear: in this plain VStack every row "appears" at once.)
-                    if hiddenRows > 0 {
+                    // The rows once per build (each call of `rows` walks the whole chat).
+                    let all = rows
+                    if all.count > shown {
                         ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 6)
                             .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).maxY > -300 }) { near in
                                 spinnerNear = near
@@ -373,22 +379,23 @@ struct TaskDetailView: View {
                     let asked = askAnswers
                     let dones = doneAnswers
                     let picks = pickMessages
-                    ForEach(visibleRows) { r in
+                    ForEach(all.suffix(shown)) { r in
                         switch r {
                         case let .event(e) where (e.kind == "ask" || e.kind == "done") && !e.id.hasPrefix(Self.localPrefix):
                             // Answered and closed cards (and older done cards) fold to one line.
                             FoldedCard(event: e, answer: e.kind == "done" ? dones[e.id] : asked[e.id], open: unfolded.contains(e.id), owner: teammate?.name, answeredBy: answers[e.id]) {
                                 if unfolded.contains(e.id) { _ = unfolded.remove(e.id) } else { _ = unfolded.insert(e.id) }
-                            }
+                            }.equatable()
                         case let .event(e) where e.id.hasPrefix(VoiceOutbox.prefix):
                             // A voice message on its way; one that finally failed offers Retry and Delete (its WAV is kept).
                             let item = voiceOutbox.item(event: e.id)
                             EventView(event: e, sending: item?.failed == nil, notSent: item?.failed,
                                       retry: item.map { it in { voiceOutbox.retry(it.id, store: store) } },
                                       discard: item.map { it in { withAnimation { voiceOutbox.discard(it.id) } } })
+                                .equatable()
                         case let .event(e) where e.id.hasPrefix(Self.localPrefix):
                             // Same height as the sent message, so nothing moves when Taskdesk's copy replaces it.
-                            EventView(event: e, sending: true)
+                            EventView(event: e, sending: true).equatable()
                         case let .event(e): EventView(event: e, author: author(e), answeredBy: answers[e.id], owner: teammate?.name,
                                                       sendingNow: sendingNow.contains(e.id),
                                                       sendNow: e.queued == true ? { queuedAction("send-now", e) } : nil,
@@ -398,6 +405,7 @@ struct TaskDetailView: View {
                                                       voiceRetry: { voiceAction("voice-retry", e) },
                                                       reply: quotable(e, picks: picks) ? { startQuote(e) } : nil,
                                                       showQuote: { q in showQuoted(q) })
+                                                .equatable()
                         case let .tools(list): ToolGroup(tools: list)
                         }
                     }
@@ -415,14 +423,14 @@ struct TaskDetailView: View {
                         .accessibilityHint(tr("Shows the whole card"))
                         .id("card")
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { dockHeight = $0 }
-                        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .scrollView).minY }) { cardTop = $0 }
+                        .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).minY < cardSightLine }) { cardInSight = $0 }
                     } else if !dockIds.isEmpty {
                         dockContent
                             .disabled(store.offline)
                             .opacity(store.offline ? 0.55 : 1)
                             .id("card")
                             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { dockHeight = $0 }
-                            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .scrollView).minY }) { cardTop = $0 }
+                            .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).minY < cardSightLine }) { cardInSight = $0 }
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -877,8 +885,8 @@ struct TaskDetailView: View {
         shown += Self.pageSize
     }
 
-    /// Any part of the card is in the visible chat (above the reply box).
-    private var cardInSight: Bool { cardTop < viewHeight - insetHeight - 4 }
+    /// The card is in sight while its top is above this line (the top of the reply box).
+    private var cardSightLine: CGFloat { viewHeight - insetHeight - 4 }
 
     /// The newest part of the chat: the card's top when the card is taller than the visible chat, else the end.
     private func scrollToNewest(_ proxy: ScrollViewProxy) {
@@ -1482,7 +1490,8 @@ struct TaskDetailView: View {
     /// Send now / Cancel on a queued reply. Cancel hides it at once; a failed call shows the error and the next load brings it back.
     private func queuedAction(_ name: String, _ e: ChatEvent) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        if name == "cancel-queued" { withAnimation { events.removeAll { $0.id == e.id } } }
+        // Hidden here at once: the next load must bring the server's whole chat (not a 304), so a failed Cancel shows it again.
+        if name == "cancel-queued" { eventsEtag = nil; withAnimation { events.removeAll { $0.id == e.id } } }
         else { withAnimation { _ = sendingNow.insert(e.id) } }
         Task {
             do { try await store.api?.action(taskId, name, body: ["eventId": e.id]) } catch {
@@ -1515,20 +1524,30 @@ struct TaskDetailView: View {
     private func load() async {
         guard let api = store.api else { return }
         do {
-            var list = try await api.events(taskId)
+            // Only once the view has the server's chat: an etag of its own (a copy from the cache has none).
+            let got = try await api.events(taskId, etag: loaded && !events.isEmpty ? eventsEtag : nil)
+            if eventsEtag != got.etag { eventsEtag = got.etag }
+            guard var list = got.events else {
+                // Unchanged (304): nothing to build again. A reply or voice message sent meanwhile may already be in it.
+                settleOutbox()
+                voiceOutbox.settle(taskId: taskId, events: events)
+                if error != nil { error = nil }
+                if loadError != nil { loadError = nil }
+                return
+            }
             #if DEBUG
             // `-demoVoiceBubbles 1`: the voice bubble's states at the end of the chat (screenshots).
             if UserDefaults.standard.bool(forKey: "demoVoiceBubbles") { list += VoiceBubble.demoEvents }
             #endif
             withAnimation(loaded ? nil : .easeOut(duration: 0.2)) {
                 if list != events { events = list }
-                loaded = true
+                if !loaded { loaded = true }
                 settleOutbox()
             }
             voiceOutbox.settle(taskId: taskId, events: list)
             ChatCache.set(taskId, list, updatedAt: task?.updatedAt)
-            error = nil
-            loadError = nil
+            if error != nil { error = nil }
+            if loadError != nil { loadError = nil }
         } catch {
             // A load the view itself ended (it closed) is no failure.
             if error is CancellationError { return }
@@ -1550,7 +1569,9 @@ struct TaskDetailView: View {
     private func settleOutbox() {
         let n = replyCount
         let texts = Set(events.filter { $0.kind == "user" }.compactMap { $0.text?.trimmingCharacters(in: .whitespacesAndNewlines) })
-        outbox.removeAll { o in texts.contains(o.event.text ?? "") || (o.accepted && n > o.before) }
+        let gone = { (o: Outgoing) in texts.contains(o.event.text ?? "") || (o.accepted && n > o.before) }
+        // Only when one goes: a write to the state builds the chat again, also when nothing changed.
+        if outbox.contains(where: gone) { outbox.removeAll(where: gone) }
     }
 
     /// ✓ in the recording pill: the recording stops and its text comes into the box to edit (DictationJobs: it goes on
@@ -1792,6 +1813,20 @@ enum ChatRow: Identifiable {
         case let .event(e): return e.id
         case let .tools(list): return "tools-" + (list.first?.id ?? "")
         }
+    }
+}
+
+/// Equatable on what it shows (the actions count only as there or not: they act on the same message): a chat poll or a
+/// list change that leaves a message as it was does not build it again. Without this every message (Markdown and all)
+/// was built again several times a second.
+extension EventView: Equatable {
+    nonisolated static func == (a: EventView, b: EventView) -> Bool {
+        a.event == b.event && a.sending == b.sending && a.author == b.author && a.answeredBy == b.answeredBy && a.owner == b.owner
+            && a.sendingNow == b.sendingNow && a.voiceBusy == b.voiceBusy && a.notSent == b.notSent
+            && (a.sendNow == nil) == (b.sendNow == nil) && (a.cancelQueued == nil) == (b.cancelQueued == nil)
+            && (a.voiceCancel == nil) == (b.voiceCancel == nil) && (a.voiceRetry == nil) == (b.voiceRetry == nil)
+            && (a.retry == nil) == (b.retry == nil) && (a.discard == nil) == (b.discard == nil)
+            && (a.reply == nil) == (b.reply == nil) && (a.showQuote == nil) == (b.showQuote == nil)
     }
 }
 

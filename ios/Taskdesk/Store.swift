@@ -34,7 +34,9 @@ final class Store: ObservableObject {
     @Published var updating = false
     /// When the last list came in from the server (nil before the first): while no new one comes in, the list
     /// says how old it is (`staleSince`), so an old copy never looks current.
-    @Published private(set) var listAt: Date?
+    /// Not @Published: it changes with every poll, and each publish built every screen again (the open chat too). The
+    /// note reads it when `updating` or `offline` change, which are published.
+    private(set) var listAt: Date?
 
     /// The time of the list on screen when it is old: no new list since the app opened (or the server is away) and the
     /// one shown is older than `staleAfter`. nil: the list is current, or there is none yet.
@@ -359,16 +361,17 @@ final class Store: ObservableObject {
             if let list = got.tasks {
                 server = Store.mergeLoaded(server, list)
                 if let p = pairing, !p.isDemo { ListCache.save(list, for: p.label) }
-                withAnimation(.snappy) { fetched = true; publish() }
+                withAnimation(.snappy) { if !fetched { fetched = true }; publish() }
                 ChatCache.prefetch(list, api: api)
             }
             if let page = try? await api.todos(), page.todos != ownTodos || page.groups != todoGroups { ownTodos = page.todos; todoGroups = page.groups }
             await loadIssues()
             if me?.caps?.bots == true, let b = try? await api.bots(), b != bots { withAnimation(.snappy) { bots = b } }
-            error = nil
+            // Each write of a @Published value builds every screen again, also an equal one: only real changes.
+            if error != nil { error = nil }
             if offline { offline = false }
             reportTimeZone(api)
-            withAnimation(.snappy) { updating = false }
+            if updating { withAnimation(.snappy) { updating = false } }
             listAt = Date()
             if let p = pairing, !p.isDemo { ListCache.touch() }
             ok = true
@@ -381,11 +384,11 @@ final class Store: ObservableObject {
             if case APIError.offline = error {
                 self.error = nil
                 if !offline { offline = true }
-            } else {
+            } else if self.error != error.localizedDescription {
                 self.error = error.localizedDescription
             }
         }
-        loaded = true
+        if !loaded { loaded = true }
         #if DEBUG
         if UserDefaults.standard.string(forKey: "demoPair") != nil { return ok }
         #endif
@@ -545,7 +548,7 @@ final class Store: ObservableObject {
     private func publish() {
         let now = Date()
         local = local.filter { id, l in now.timeIntervalSince(l.at) < Self.keep && !l.patch.shown(in: server.first { $0.id == id }) }
-        tasks = server.compactMap { t in
+        let next: [TaskItem] = server.compactMap { t in
             guard let l = local[t.id] else { return t }
             if l.patch.deleted { return nil }
             var c = t
@@ -553,6 +556,7 @@ final class Store: ObservableObject {
             c.updatedAt = max(c.updatedAt, l.at.timeIntervalSince1970 * 1000)
             return c
         }
+        if next != tasks { tasks = next }
     }
 
     /// A task the Mac just created: in the list at once, before the next poll.

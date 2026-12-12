@@ -32,7 +32,21 @@ struct Markdown: View {
 
     // MARK: Parser
 
+    /// Parsed once per text: a chat builds its messages again and again (a poll, a scroll, the keyboard), and parsing
+    /// every message each time made the chat lag. NSCache is safe from any thread and lets go under memory pressure.
+    private final class Box<T> { let value: T; init(_ v: T) { value = v } }
+    nonisolated(unsafe) private static let parsed: NSCache<NSString, Box<[Block]>> = { let c = NSCache<NSString, Box<[Block]>>(); c.countLimit = 600; return c }()
+    nonisolated(unsafe) private static let inlined: NSCache<NSString, Box<AttributedString>> = { let c = NSCache<NSString, Box<AttributedString>>(); c.countLimit = 3000; return c }()
+
     static func parse(_ text: String) -> [Block] {
+        let key = text as NSString
+        if let hit = parsed.object(forKey: key) { return hit.value }
+        let out = parseFresh(text)
+        parsed.setObject(Box(out), forKey: key)
+        return out
+    }
+
+    private static func parseFresh(_ text: String) -> [Block] {
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\t", with: "    ").components(separatedBy: "\n")
         var out: [Block] = []
         var para: [String] = []
@@ -150,6 +164,14 @@ struct Markdown: View {
 
     /// Bold, italic, code (with a soft background), links (underlined).
     static func inline(_ s: String) -> AttributedString {
+        let key = s as NSString
+        if let hit = inlined.object(forKey: key) { return hit.value }
+        let a = inlineFresh(s)
+        inlined.setObject(Box(a), forKey: key)
+        return a
+    }
+
+    private static func inlineFresh(_ s: String) -> AttributedString {
         var a = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
         for run in a.runs {
             if run.link != nil { a[run.range].underlineStyle = .single }
