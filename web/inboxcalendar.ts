@@ -166,7 +166,8 @@ export function toEvent(r: RawEvent, source: string, account: string, tz: string
     if (!Number.isFinite(start)) return null;
     if (!Number.isFinite(end) || end < start) end = start;
   }
-  const loc = typeof r.location === "string" ? r.location.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  // By characters, not UTF-16 units: a cut never leaves half an emoji.
+  const loc = typeof r.location === "string" ? [...r.location.replace(/\s+/g, " ").trim()].slice(0, 300).join("") : "";
   const join = joinLink(r);
   return {
     id: `${source}:${r.id}`,
