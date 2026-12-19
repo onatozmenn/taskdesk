@@ -69,6 +69,7 @@ export function computerLabel(c: { label?: string | null; hostName?: string | nu
 /** A label a computer sent in its hello: one line, no control characters, at most 80 characters; undefined when empty. */
 export function cleanLabel(x: unknown): string | undefined {
   if (typeof x !== 'string') return undefined;
-  const v = x.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  // By characters (code points), not UTF-16 units: the limit never leaves half an emoji.
+  const v = [...x.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()].slice(0, 80).join('');
   return v || undefined;
 }
