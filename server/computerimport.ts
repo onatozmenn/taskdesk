@@ -494,7 +494,8 @@ export function resultsOf(parts: PartId[], report: unknown, missing: Partial<Rec
     .filter((p) => p !== 'passwords' && IMPORTABLE.includes(p))
     .map((id) => {
       const r = got[id];
-      if (r && (r.state === 'done' || r.state === 'skipped' || r.state === 'failed')) return { id, state: r.state, detail: String(r.detail ?? '').slice(0, 500) };
+      // By characters, not UTF-16 units: the line shown never ends in half an emoji.
+      if (r && (r.state === 'done' || r.state === 'skipped' || r.state === 'failed')) return { id, state: r.state, detail: [...String(r.detail ?? '')].slice(0, 500).join('') };
       if (skipped[id] !== undefined && missing[id] === undefined) return { id, state: 'skipped' as const, detail: skipped[id]! };
       return { id, state: 'failed' as const, detail: missing[id] ?? 'Not read from your computer' };
     });
