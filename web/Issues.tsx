@@ -29,7 +29,7 @@ import { RadioGroup, RadioGroupItem } from "./components/ui/radio-group.tsx";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, menuItem } from "./components/ui/dropdown-menu.tsx";
 import { needsYou } from "./view.ts";
-import { LANES, STATUS_NAMES, whoShown, todoStyleOf, dueSections, othersShown, type TodoStyle, PRIORITY_NAMES, NO_LABEL, ORDER_FIELDS, PROPS, DEFAULT_GROUP, FIXED_KEYS, addBodyFor, byDone, cleanGroupBy, cleanHidden, cleanOrderDir, cleanOrderField, cleanWho, displayChanged, doneLast, dropFields, duplicateLabel, existingGroup, groupingsFor, groupIssues, hasDirection, nextGroupBy, orderSorter, recentEnough, uniqueOrder, DONE_WINDOWS, DEFAULT_DONE_WINDOW, doneWindowMs, doneWindowOf, type DoneWindow, type GroupBy, type Layout, type OrderDir, type OrderField, type Prop, dropInto, issueBack, issueChangeText, laneOf, boardLaneIds, peopleLaneName, matches, nextWho, quickAddHow, shownFor, mineGroupIds, type AddTarget, type LaneId, type Who } from "./issues.ts";
+import { LANES, STATUS_NAMES, whoShown, todoStyleOf, dueSections, othersShown, type TodoStyle, PRIORITY_NAMES, NO_LABEL, ORDER_FIELDS, PROPS, DEFAULT_GROUP, FIXED_KEYS, addBodyFor, byDone, cleanGroupBy, cleanHidden, cleanOrderDir, cleanOrderField, cleanWho, displayChanged, doneLast, dropFields, duplicateLabel, existingGroup, groupingsFor, groupIssues, hasDirection, nextGroupBy, orderSorter, recentEnough, uniqueOrder, DONE_WINDOWS, DEFAULT_DONE_WINDOW, doneWindowMs, doneWindowOf, type DoneWindow, type GroupBy, type Layout, type OrderDir, type OrderField, type Prop, dropInto, issueBack, issueChangeText, toastText, laneOf, boardLaneIds, peopleLaneName, matches, nextWho, quickAddHow, shownFor, mineGroupIds, type AddTarget, type LaneId, type Who } from "./issues.ts";
 import { GROUP_COLORS, REMIND_STEPS, dueLabel, hasTime, remindLabel } from "./todos.ts";
 import { NEW_TODO, TODOS_EVENT } from "./Todos.tsx";
 import { record, undoable } from "./undo.ts";
@@ -408,8 +408,8 @@ export function IssuesPage({ tasks, tasksLoaded = true, multi, onOpenTask, flash
     (i: Issue) => {
       setData((d) => (d ? { ...d, issues: d.issues.filter((x) => x.id !== i.id) } : d));
       if (open === i.id) setOpen(null);
-      undoable(tr("Deleted “{text}”", { text: i.text.slice(0, 40) }), () => api.deleteIssue(i.id), () => api.restoreIssue(i).then(reloadTodos)).then(
-        () => flash(tr("Deleted “{text}”", { text: i.text.slice(0, 40) }), { undo: true }),
+      undoable(tr("Deleted “{text}”", { text: toastText(i.text) }), () => api.deleteIssue(i.id), () => api.restoreIssue(i).then(reloadTodos)).then(
+        () => flash(tr("Deleted “{text}”", { text: toastText(i.text) }), { undo: true }),
         (e: Error) => {
           flash(e.message);
           load();
@@ -427,7 +427,7 @@ export function IssuesPage({ tasks, tasksLoaded = true, multi, onOpenTask, flash
       if (handing) return;
       setHanding(i.id);
       undoable(
-        tr("Handed “{text}” to an agent", { text: i.text.slice(0, 40) }),
+        tr("Handed “{text}” to an agent", { text: toastText(i.text) }),
         () => api.todoTask({ id: i.id }),
         async (t) => {
           await api.action(t.id, "stop").catch(() => {});
@@ -563,11 +563,11 @@ export function IssuesPage({ tasks, tasksLoaded = true, multi, onOpenTask, flash
     if (!title) return;
     const g = group !== "all" && group !== "none" ? group : undefined;
     const fields: IssueFields & { title: string } = { title, tidy: true, ...(g ? { group: g } : {}), assignee: how === "me" ? me : null, status: how === "me" ? "todo" : "backlog" };
-    undoable(tr("Added “{text}”", { text: title.slice(0, 40) }), () => api.addIssue(fields), (i) => api.deleteIssue(i.id).then(reloadTodos)).then(
+    undoable(tr("Added “{text}”", { text: toastText(title) }), () => api.addIssue(fields), (i) => api.deleteIssue(i.id).then(reloadTodos)).then(
       (i) => {
         setData((d) => (d ? { ...d, issues: [...d.issues.filter((x) => x.id !== i.id), i] } : d));
         setSel(i.id);
-        flash(simple ? tr("Added “{text}”", { text: title.slice(0, 40) }) : how === "me" ? tr("Added to your to-dos. We sort and tag it for you.") : tr("Added to the inbox. We sort and tag it for you."), { undo: true });
+        flash(simple ? tr("Added “{text}”", { text: toastText(title) }) : how === "me" ? tr("Added to your to-dos. We sort and tag it for you.") : tr("Added to the inbox. We sort and tag it for you."), { undo: true });
       },
       (e: Error) => flash(e.message),
     );
@@ -578,7 +578,7 @@ export function IssuesPage({ tasks, tasksLoaded = true, multi, onOpenTask, flash
     const title = raw.trim();
     if (!title) return;
     const fields = addBodyFor(title, target, me, group);
-    undoable(tr("Added “{text}”", { text: title.slice(0, 40) }), () => api.addIssue(fields), (i) => api.deleteIssue(i.id).then(reloadTodos)).then(
+    undoable(tr("Added “{text}”", { text: toastText(title) }), () => api.addIssue(fields), (i) => api.deleteIssue(i.id).then(reloadTodos)).then(
       (i) => {
         setData((d) => (d ? { ...d, issues: [...d.issues.filter((x) => x.id !== i.id), i] } : d));
         setSel(i.id);

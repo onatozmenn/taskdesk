@@ -24,6 +24,9 @@ export function cleanLabel(v: unknown): string | null {
   return s || null;
 }
 
+/** A to-do's text as a toast names it ("Added “…”"): at most `max` characters, never half an emoji. */
+export const toastText = (text: string, max = 40): string => clip(text, max);
+
 /** Check before recording Undo: adding a name the server already knows returns the existing tag. */
 export function duplicateLabel(labels: { name: string }[], name: string, before?: { name: string }): boolean {
   const key = cleanLabel(name)?.toLowerCase();
