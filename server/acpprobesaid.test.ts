@@ -25,3 +25,19 @@ test('the first line of a failed sign-in check cut at 200 keeps a whole emoji', 
   assert.equal(r.error, 'x'.repeat(199));
   assert.ok(!/[\uD800-\uDBFF]/.test(r.error ?? ''), 'no half of a surrogate pair');
 });
+
+test('the error of an agent that cannot start, cut at 200, keeps a whole emoji', async () => {
+  const { forgetProbe } = await import('./acpprobe.ts');
+  const base = agentSpec('opencode')!;
+  const id = 'opencode-prefix';
+  process.env[`TASKDESK_ACP_${id.toUpperCase().replace(/-/g, '_')}_BIN`] = process.execPath;
+  // The session start fails with its own stderr; the message around it is measured first, so the emoji sits right at 200.
+  const spec = { ...base, id, status: ['-e', 'process.exit(0)'], args: ['-e', "process.stderr.write('MARKER'); process.exit(1)"] };
+  const prefix = ((await probe(spec, null)).error ?? '').indexOf('MARKER');
+  assert.ok(prefix > 0, 'the stderr text is in the error');
+  forgetProbe(id);
+  const line = `${'x'.repeat(199 - prefix)}📅tail`;
+  const r = await probe({ ...spec, args: ['-e', `process.stderr.write(${JSON.stringify(line)}); process.exit(1)`] }, null);
+  assert.equal(r.ok, false);
+  assert.ok(!/[\uD800-\uDBFF]/.test(r.error ?? ''), 'no half of a surrogate pair');
+});
